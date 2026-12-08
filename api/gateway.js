@@ -1,4 +1,3 @@
-import { timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
@@ -14,10 +13,6 @@ export function modalURL(value) {
       u.username || u.password || u.port || u.search || u.hash ||
       u.pathname !== '/') throw new Error('Expected an HTTPS Modal origin');
   return u.origin;
-}
-function sameSecret(a, b) {
-  const x = Buffer.from(String(a || '')), y = Buffer.from(String(b || ''));
-  return x.length === y.length && timingSafeEqual(x, y);
 }
 function json(res, status, data) {
   res.statusCode = status;
@@ -69,9 +64,11 @@ export function createGateway({ env = process.env, fetchImpl = fetch } = {}) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     try {
-      const access = String(env.STUDIO_ACCESS_KEY || '').trim();
-      if (access.length < 24) throw fail(503,'Configure STUDIO_ACCESS_KEY (at least 24 characters) in Vercel');
-      if (!sameSecret(req.headers['x-studio-key'], access)) throw fail(401,'Invalid studio access key');
+      // Access control is delegated to Vercel Authentication on ALL deployments.
+      // Fail closed until the operator explicitly confirms that platform protection is enabled.
+      if (env.STUDIO_ACCESS_MODE !== 'vercel-protected') {
+        throw fail(503,'Enable Vercel Authentication for All Deployments, then set STUDIO_ACCESS_MODE=vercel-protected and redeploy.');
+      }
       const query = new URL(req.url, 'http://localhost').searchParams;
       const route = query.get('route') || '';
       const method = req.method;

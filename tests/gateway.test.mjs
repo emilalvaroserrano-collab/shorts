@@ -3,25 +3,24 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createGateway, modalURL } from '../api/gateway.js';
 
-const env={STUDIO_ACCESS_KEY:'test-access-key-12345678901234',MODAL_MEDIA_API_URL:'https://example.modal.run',MODAL_PROXY_TOKEN:'wk-test.ws-test'};
+const env={STUDIO_ACCESS_MODE:'vercel-protected',MODAL_MEDIA_API_URL:'https://example.modal.run',MODAL_PROXY_TOKEN:'wk-test.ws-test'};
 async function withServer(fetchImpl, action, serverEnv=env) {
   const server=http.createServer(createGateway({env:serverEnv,fetchImpl}));
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const base='http://127.0.0.1:'+server.address().port+'/api/gateway?route=';
-  const req=(route,opts={})=>fetch(base+encodeURIComponent(route),{...opts,headers:{'X-Studio-Key':env.STUDIO_ACCESS_KEY,...opts.headers}});
+  const req=(route,opts={})=>fetch(base+encodeURIComponent(route),opts);
   try {await action(req);} finally {server.closeAllConnections();await new Promise(r=>server.close(r));}
 }
 test('Modal URL validation',()=>{
   assert.equal(modalURL('https://example.modal.run/'),'https://example.modal.run');
   for(const s of ['http://example.modal.run','https://evil.example/','https://example.modal.run/a','https://example.modal.run/?x=y','https://example.modal.run@evil.example/'])assert.throws(()=>modalURL(s));
 });
-test('access control, route restrictions and CPU-only catalog',async()=>{
+test('platform-protected route restrictions and CPU-only catalog',async()=>{
   const calls=[];
   await withServer(async(url,options)=>{
     calls.push([url,options.method,options.headers.Authorization]);
     return Response.json({models:[{id:'flux'},{id:'wan'},{id:'h3'}]});
   },async req=>{
-    assert.equal((await req('catalog',{headers:{'X-Studio-Key':'wrong'}})).status,401);
     assert.equal((await req('media/v1/arbitrary')).status,404);
     const c=await req('catalog');assert.equal(c.status,200);
     assert.deepEqual((await c.json()).models,['flux','wan','h3']);
@@ -59,24 +58,21 @@ test('upstream authentication errors are not confused with studio login',async()
   });
 });
 
-test('studio access key tolerates pasted environment whitespace without bypassing auth', async()=>{
-  const calls=[];
-  await withServer(async(url)=>{
-    calls.push(url);
-    return Response.json({models:[{id:'flux'}]});
-  },async req=>{
-    const missing=await req('catalog',{headers:{'X-Studio-Key':''}});
-    assert.equal(missing.status,401);
-    const wrong=await req('catalog',{headers:{'X-Studio-Key':'incorrect-test-access-key-1234567890'}});
-    assert.equal(wrong.status,401);
-    const correct=await req('catalog');
-    assert.equal(correct.status,200);
-    assert.deepEqual((await correct.json()).models,['flux']);
-    assert.deepEqual(calls,['https://example.modal.run/health']);
-  },{...env,STUDIO_ACCESS_KEY:'  '+env.STUDIO_ACCESS_KEY+'\r\n'});
+test('fail closed if platform protection has not been explicitly configured',async()=>{
+  for(const value of [undefined,'','public','wrong']){
+    let calls=0;
+    await withServer(async()=>{calls++;throw Error('Must not contact Modal');},async req=>{
+      assert.equal((await req('catalog')).status,503);
+      const f=new FormData();f.append('model','flux');
+      assert.equal((await req('media/v1/generations',{method:'POST',body:f})).status,503);
+      assert.equal(calls,0);
+    },{...env,STUDIO_ACCESS_MODE:value});
+  }
 });
-test('minimum key length applies after whitespace normalization',async()=>{
-  await withServer(async()=>{throw Error('Must not call Modal');},async req=>{
-    assert.equal((await req('catalog')).status,503);
-  },{...env,STUDIO_ACCESS_KEY:' '.repeat(24)+'short'});
+test('platform-protected connection needs no application access key',async()=>{
+  await withServer(async()=>Response.json({models:[{id:'flux'}]}),async req=>{
+    const r=await req('catalog');
+    assert.equal(r.status,200);
+    assert.deepEqual((await r.json()).models,['flux']);
+  });
 });
