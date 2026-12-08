@@ -69,7 +69,7 @@ export function createGateway({ env = process.env, fetchImpl = fetch } = {}) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     try {
-      const access = String(env.STUDIO_ACCESS_KEY || '');
+      const access = String(env.STUDIO_ACCESS_KEY || '').trim();
       if (access.length < 24) throw fail(503,'Configure STUDIO_ACCESS_KEY (at least 24 characters) in Vercel');
       if (!sameSecret(req.headers['x-studio-key'], access)) throw fail(401,'Invalid studio access key');
       const query = new URL(req.url, 'http://localhost').searchParams;

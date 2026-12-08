@@ -4,8 +4,8 @@ import http from 'node:http';
 import { createGateway, modalURL } from '../api/gateway.js';
 
 const env={STUDIO_ACCESS_KEY:'test-access-key-12345678901234',MODAL_MEDIA_API_URL:'https://example.modal.run',MODAL_PROXY_TOKEN:'wk-test.ws-test'};
-async function withServer(fetchImpl, action) {
-  const server=http.createServer(createGateway({env,fetchImpl}));
+async function withServer(fetchImpl, action, serverEnv=env) {
+  const server=http.createServer(createGateway({env:serverEnv,fetchImpl}));
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const base='http://127.0.0.1:'+server.address().port+'/api/gateway?route=';
   const req=(route,opts={})=>fetch(base+encodeURIComponent(route),{...opts,headers:{'X-Studio-Key':env.STUDIO_ACCESS_KEY,...opts.headers}});
@@ -57,4 +57,26 @@ test('upstream authentication errors are not confused with studio login',async()
   await withServer(async()=>new Response('Unauthorized',{status:401}),async req=>{
     assert.equal((await req('media/health')).status,502);
   });
+});
+
+test('studio access key tolerates pasted environment whitespace without bypassing auth', async()=>{
+  const calls=[];
+  await withServer(async(url)=>{
+    calls.push(url);
+    return Response.json({models:[{id:'flux'}]});
+  },async req=>{
+    const missing=await req('catalog',{headers:{'X-Studio-Key':''}});
+    assert.equal(missing.status,401);
+    const wrong=await req('catalog',{headers:{'X-Studio-Key':'incorrect-test-access-key-1234567890'}});
+    assert.equal(wrong.status,401);
+    const correct=await req('catalog');
+    assert.equal(correct.status,200);
+    assert.deepEqual((await correct.json()).models,['flux']);
+    assert.deepEqual(calls,['https://example.modal.run/health']);
+  },{...env,STUDIO_ACCESS_KEY:'  '+env.STUDIO_ACCESS_KEY+'\r\n'});
+});
+test('minimum key length applies after whitespace normalization',async()=>{
+  await withServer(async()=>{throw Error('Must not call Modal');},async req=>{
+    assert.equal((await req('catalog')).status,503);
+  },{...env,STUDIO_ACCESS_KEY:' '.repeat(24)+'short'});
 });
