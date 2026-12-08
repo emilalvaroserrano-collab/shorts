@@ -8,3 +8,8 @@ __pycache__/
 proxy-token
 outputs/
 .DS_Store
+
+node_modules/
+dist/
+.vercel/
+!.env.example
